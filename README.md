@@ -121,3 +121,10 @@ Written to `<csv_parent>/generated/`:
 - `esm2_embeddings.csv` — optional pooled ESM2
 - `qsar12_descriptors.csv` — QSAR-12 via GRAR740104 `GetSOCNp`/`GetQSOp` (same as Lee-style SVM; last four not nulled)
 - `geometric_features.csv` — includes `label` only when the source CSV was labeled
+
+
+## Acknowledgements & Related Work
+
+This implementation builds upon the ESMFold structure and ESM-2 graph representation methodology introduced in **esm-AxP-GDL**:
+
+> Cordoves-Delgado, G., & García-Jacas, C. R. (2024). Predicting Antimicrobial Peptides Using ESMFold-Predicted Structures and ESM-2-Based Amino Acid Features with Graph Deep Learning. *Journal of Chemical Information and Modeling*, *64*(10), 4310–4321. https://doi.org/10.1021/acs.jcim.3c02061
