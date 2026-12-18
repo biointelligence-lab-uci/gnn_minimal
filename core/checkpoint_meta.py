@@ -47,6 +47,7 @@ def build_model_summary(
     feature_set: str | None = None,
     metrics: Mapping[str, float] | None = None,
     timestamp: str | None = None,
+    qsar_descriptor_set: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     ng = node_feature_groups
     base = node_input_dim(ng)
@@ -70,6 +71,7 @@ def build_model_summary(
         "pooling": pooling,
         "geo_feature_dim": int(geo_feature_dim),
         "tabular_feature_cols": list(tabular_feature_cols or []),
+        "qsar_descriptor_set": dict(qsar_descriptor_set) if qsar_descriptor_set else None,
         "esm2_raw_dim": int(esm2_raw_dim),
         "esm2_hidden_dim": int(esm2_hidden_dim),
         "num_classes": int(num_classes),
@@ -115,6 +117,7 @@ def save_peptide_gnn_meta(
     feature_set: str | None = None,
     metrics: Mapping[str, float] | None = None,
     timestamp: str | None = None,
+    qsar_descriptor_set: Mapping[str, Any] | None = None,
 ) -> Path:
     model_dir = Path(model_dir)
     if model_dir.suffix == ".pt":
@@ -135,6 +138,7 @@ def save_peptide_gnn_meta(
         feature_set=feature_set,
         metrics=metrics,
         timestamp=timestamp,
+        qsar_descriptor_set=qsar_descriptor_set,
     )
     return save_model_summary(model_dir, payload)
 

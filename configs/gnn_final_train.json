@@ -1,5 +1,6 @@
 {
-  "_documentation": "Defaults for gnn_minimal/train.py. node_feature_groups control per-residue inputs before message passing. feature_sets control optional Geo/QSAR inputs concatenated after graph pooling.",
+  "_documentation": "Defaults for gnn_minimal/train.py. node_feature_groups control per-residue inputs before message passing. feature_sets control optional Geo/QSAR inputs concatenated after graph pooling. qsar_descriptor_set names the descriptor set file that decides WHICH QSAR columns the post-pooling block uses.",
+  "qsar_descriptor_set": "descriptors/qsar_sets/qsar38_v2.json",
   "seed": 42,
   "epochs": 300,
   "batch_size": 32,
@@ -20,12 +21,28 @@
     "vae_table": true,
     "esm2_residue": false
   },
-  "architectures": ["gat"],
-  "feature_sets_default": ["Graph-only"],
+  "architectures": [
+    "gat"
+  ],
+  "feature_sets_default": [
+    "Graph-only"
+  ],
   "feature_sets": {
-    "Graph-only": {"use_geo": false, "use_qsar": false},
-    "Geo": {"use_geo": true, "use_qsar": false},
-    "QSAR": {"use_geo": false, "use_qsar": true},
-    "Combined": {"use_geo": true, "use_qsar": true}
+    "Graph-only": {
+      "use_geo": false,
+      "use_qsar": false
+    },
+    "Geo": {
+      "use_geo": true,
+      "use_qsar": false
+    },
+    "QSAR": {
+      "use_geo": false,
+      "use_qsar": true
+    },
+    "Combined": {
+      "use_geo": true,
+      "use_qsar": true
+    }
   }
 }

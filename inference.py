@@ -3,7 +3,7 @@
 Run inference using a trained GNN model.
 
 Usage:
-  python inference.py --model_path results/gnn_models/run_.../gat_QSAR --input path/to/dataset.csv
+  python inference.py --model_path runs/run_.../gat_QSAR --input path/to/dataset.csv
 """
 from __future__ import annotations
 
@@ -34,6 +34,8 @@ from core.data_utils import PeptideGraphDataset
 from core.extra_feature_scaler import load_extra_feature_scaler
 from core.models import PeptideGNN, esm2_raw_dim_from_state_dict, esm2_hidden_dim_from_state_dict
 from core.platt import load_platt_json, platt_prob_amp
+from pipeline.descriptor_sets import load_descriptor_set
+from pipeline.qsar import resolve_qsar_csv
 from process_data import (
     ensure_processed_data,
     input_has_labels,
@@ -145,6 +147,25 @@ def main():
     esm2_raw = esm2_raw_dim_from_state_dict(sd0)
     esm2_h = esm2_hidden_dim_from_state_dict(sd0)
 
+    meta_preview = load_peptide_gnn_meta(model_dir) or {}
+    descriptor_set = None
+    descriptor_manifest = meta_preview.get("qsar_descriptor_set")
+    if isinstance(descriptor_manifest, dict) and descriptor_manifest.get("source"):
+        try:
+            descriptor_set = load_descriptor_set(descriptor_manifest["source"])
+        except Exception as exc:  # noqa: BLE001 - fall back to the checkpoint's column list
+            print(
+                f"Warning: could not load descriptor set "
+                f"{descriptor_manifest.get('name')!r} ({exc}); relying on the "
+                "checkpoint's tabular_feature_cols instead."
+            )
+        else:
+            print(
+                f"Checkpoint was trained on descriptor set "
+                f"{descriptor_set.name} ({len(descriptor_set)} descriptors, "
+                f"{descriptor_set.source})"
+            )
+
     try:
         gen_dir = ensure_processed_data(
             csv_path,
@@ -153,13 +174,14 @@ def main():
             require_labels=False,
             device=process_device,
             force=args.force_process,
+            descriptor_set=descriptor_set,
         )
     except (FileNotFoundError, ValueError, RuntimeError) as exc:
         print(f"Error: {exc}")
         sys.exit(1)
 
     geo_csv = gen_dir / "geometric_features.csv"
-    qsar_csv = gen_dir / "qsar12_descriptors.csv"
+    qsar_csv = resolve_qsar_csv(gen_dir)
     pdb_dir = gen_dir / "structures"
     esm2_residue_dir = gen_dir / "esm2_per_residue"
 

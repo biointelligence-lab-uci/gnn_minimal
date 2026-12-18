@@ -1,0 +1,27 @@
+{
+  "name": "qsar12_legacy",
+  "schema": 1,
+  "description": "Original QSAR-12 block: the same twelve descriptors the Lee-style SVM uses, kept so older checkpoints stay reproducible.",
+  "selected_on": "legacy SVM feature selection (pre-dating this repo)",
+  "params": {
+    "nlag": 30,
+    "qso_weight": 0.05,
+    "paac_lamda": 7,
+    "paac_weight": 0.05,
+    "legacy_dpc_rounding": true
+  },
+  "descriptors": [
+    "netCharge",
+    "FC",
+    "LW",
+    "DP",
+    "NK",
+    "AE",
+    "pcMK",
+    "_SolventAccessibilityD1025",
+    "tau2_GRAR740104",
+    "tau4_GRAR740104",
+    "QSO50_GRAR740104",
+    "QSO29_GRAR740104"
+  ]
+}

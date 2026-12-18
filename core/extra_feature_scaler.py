@@ -38,6 +38,9 @@ GNN_GEO_COLS: List[str] = [
     "torsion_std",
 ]
 
+#: The legacy QSAR-12 block. Kept for reference only: which descriptors are in
+#: play now comes from a descriptor set (see ``pipeline/descriptor_sets.py``),
+#: so blocks are identified structurally rather than by membership in this list.
 GNN_QSAR_COLS: List[str] = [
     "netCharge",
     "FC",
@@ -53,16 +56,31 @@ GNN_QSAR_COLS: List[str] = [
     "QSO29_GRAR740104",
 ]
 
+#: Pooled ESM2 columns are written as ``esm2_dim_<i>`` by the data pipeline.
+ESM2_COL_PREFIX = "esm2_dim_"
+
 
 def partition_feature_blocks(
     feature_cols: Sequence[str],
 ) -> Tuple[List[str], List[str], List[str]]:
-    """Split ordered feature_cols into geo, qsar, esm2 blocks (training column order)."""
+    """
+    Split ordered ``feature_cols`` into geo, qsar and esm2 blocks.
+
+    Geometric columns are a fixed set and pooled ESM2 columns are named
+    ``esm2_dim_<i>``; everything else is a QSAR descriptor. Matching on the ESM2
+    prefix rather than on a hard-coded QSAR list is what lets a descriptor set
+    name arbitrary columns without them being misfiled into the ESM2 block and
+    balanced against it.
+    """
     geo_set = set(GNN_GEO_COLS)
-    qsar_set = set(GNN_QSAR_COLS)
     geo = [c for c in feature_cols if c in geo_set]
-    qsar = [c for c in feature_cols if c in qsar_set]
-    esm = [c for c in feature_cols if c not in geo_set and c not in qsar_set]
+    esm = [
+        c
+        for c in feature_cols
+        if c not in geo_set and c.startswith(ESM2_COL_PREFIX)
+    ]
+    esm_set = set(esm)
+    qsar = [c for c in feature_cols if c not in geo_set and c not in esm_set]
     return geo, qsar, esm
 
 

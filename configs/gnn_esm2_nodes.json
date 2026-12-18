@@ -1,5 +1,6 @@
 {
   "_documentation": "Same as gnn_final_train.json but node features are one-hot + per-residue ESM2 (no VAE table, no PDB continuous).",
+  "qsar_descriptor_set": "descriptors/qsar_sets/qsar38_v2.json",
   "seed": 42,
   "epochs": 300,
   "batch_size": 32,
@@ -20,12 +21,28 @@
     "vae_table": false,
     "esm2_residue": true
   },
-  "architectures": ["gat"],
-  "feature_sets_default": ["Graph-only"],
+  "architectures": [
+    "gat"
+  ],
+  "feature_sets_default": [
+    "Graph-only"
+  ],
   "feature_sets": {
-    "Graph-only": {"use_geo": false, "use_qsar": false},
-    "Geo": {"use_geo": true, "use_qsar": false},
-    "QSAR": {"use_geo": false, "use_qsar": true},
-    "Combined": {"use_geo": true, "use_qsar": true}
+    "Graph-only": {
+      "use_geo": false,
+      "use_qsar": false
+    },
+    "Geo": {
+      "use_geo": true,
+      "use_qsar": false
+    },
+    "QSAR": {
+      "use_geo": false,
+      "use_qsar": true
+    },
+    "Combined": {
+      "use_geo": true,
+      "use_qsar": true
+    }
   }
 }

@@ -1,0 +1,60 @@
+{
+  "name": "qsar38_v2",
+  "schema": 1,
+  "description": "38 sequence descriptors selected for the post-message-passing QSAR block of the peptide GNN.",
+  "selected_on": "dataset/training dataset/expanded_filtered_train.csv",
+  "params": {
+    "nlag": 30,
+    "qso_weight": 0.05,
+    "paac_lamda": 7,
+    "paac_weight": 0.05,
+    "legacy_dpc_rounding": true
+  },
+  "descriptors": [
+    "AI",
+    "AL",
+    "CC",
+    "CT",
+    "FL",
+    "GK",
+    "KI",
+    "KP",
+    "KS",
+    "LK",
+    "LP",
+    "RC",
+    "TC",
+    "YC",
+
+    "_ChargeD1100",
+    "_ChargeD3025",
+    "_HydrophobicityD2050",
+    "_HydrophobicityD3100",
+    "_SecondaryStrD3001",
+    "_SolventAccessibilityC1",
+    "_SolventAccessibilityC3",
+    "_SolventAccessibilityD2075",
+
+    "QSO3_GRAR740104",
+    "QSO11_GRAR740104",
+    "QSO25_SchneiderWrede",
+    "QSO27_GRAR740104",
+    "QSO29_GRAR740104",
+
+    "pcMK",
+    "pcQD",
+    "pcRC",
+    "pcRW",
+
+    "MoreauBrotoAutop21_CHAM810101",
+    "MoreauBrotoAutop29_DAYM780201",
+
+    "PAAC22",
+    "PAAC24",
+
+    "tau2_GRAR740104",
+    "tau4_GRAR740104",
+
+    "netCharge"
+  ]
+}

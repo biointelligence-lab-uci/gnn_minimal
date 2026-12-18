@@ -73,14 +73,38 @@ python train.py path/to/dataset.csv --node-features esm2_residue --force-process
 
 `--node-features` overrides `node_feature_groups` from the config. Tokens: `pdb_continuous` / `pdb`, `vae_table` / `vae`, `esm2_residue` / `esm2` (comma-separated for several). Omit it to keep the config defaults.
 
-**Outputs** (`results/gnn_models/run_<timestamp>/<arch>_<preset>/`):
+### Which QSAR descriptors the post-pooling block uses
+
+The `QSAR` and `Combined` presets decide *whether* sequence descriptors are concatenated after pooling; a **descriptor set file** decides *which*. Sets live in `descriptors/qsar_sets/`, and `qsar_descriptor_set` in the config picks one:
+
+| Set | Size | Notes |
+|-----|------|-------|
+| `qsar38_v2` | 38 | **Default.** Current selection on `expanded_filtered_train.csv` |
+| `qsar12_legacy` | 12 | Original QSAR-12, matching the Lee-style SVM |
+
+```bash
+python train.py path/to/dataset.csv --presets QSAR                               # config default (qsar38_v2)
+python train.py path/to/dataset.csv --presets QSAR --qsar-descriptors qsar12_legacy
+python train.py path/to/dataset.csv --presets QSAR --qsar-descriptors path/to/my_set.json
+
+python -m pipeline.descriptor_sets qsar38_v2                                     # inspect a set
+python -m pipeline.descriptor_sets qsar38_v2 --csv seqs.csv --out descriptors.csv
+```
+
+Descriptors are recomputed automatically when a generated folder is missing any column the chosen set names, reusing structures and ESM2 tensors. The set is logged to `generated/qsar_descriptor_set.json`, `runs/run_*/qsar_descriptor_set.json`, and `model_summary.json`, so `inference.py` recomputes the same columns for a checkpoint.
+
+See **[docs/qsar_descriptor_sets.md](docs/qsar_descriptor_sets.md)** for the full descriptor list, the naming rules, and per-descriptor caveats.
+
+**Outputs** (`runs/run_<timestamp>/<arch>_<preset>/`, override with `--output_dir`):
 
 | File | Purpose |
 |------|---------|
 | `gnn_model.pt` | Model weights |
-| `model_summary.json` | Architecture metadata + val metrics (replaces old `*_gnn_meta.json` / run summary) |
+| `model_summary.json` | Architecture metadata, QSAR descriptor set + val metrics (replaces old `*_gnn_meta.json` / run summary) |
 | `gnn_platt_scaling` | Probability calibration |
 | `tabular_scaler.joblib` | Tabular feature scaler (Geo / QSAR / Combined only) |
+
+The run folder itself also holds `qsar_descriptor_set.json`, recording the descriptor set every model under it trained on.
 
 ### 2. Inference
 
@@ -94,7 +118,7 @@ seq2,VWYPQRST
 
 ```bash
 python inference.py \
-  --model_path results/gnn_models/run_.../gat_QSAR \
+  --model_path runs/run_.../gat_QSAR \
   --input path/to/new_dataset.csv
 ```
 
@@ -119,7 +143,8 @@ Written to `<csv_parent>/generated/`:
 - `structures/` — ESMFold PDBs
 - `esm2_per_residue/` — optional `(length, 1280)` tensors
 - `esm2_embeddings.csv` — optional pooled ESM2
-- `qsar12_descriptors.csv` — QSAR-12 via GRAR740104 `GetSOCNp`/`GetQSOp` (same as Lee-style SVM; last four not nulled)
+- `qsar_descriptors.csv` — the descriptor set's columns (older folders use `qsar12_descriptors.csv`, still read)
+- `qsar_descriptor_set.json` — which descriptor set those columns came from
 - `geometric_features.csv` — includes `label` only when the source CSV was labeled
 
 

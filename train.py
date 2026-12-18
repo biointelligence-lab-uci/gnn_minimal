@@ -43,6 +43,14 @@ from core.artifacts import (
     platt_scaling_path,
     tabular_scaler_path,
 )
+from pipeline.descriptor_sets import (
+    DescriptorSet,
+    DescriptorSetError,
+    format_descriptor_set,
+    load_descriptor_set,
+    write_descriptor_set_log,
+)
+from pipeline.qsar import resolve_qsar_csv
 from process_data import ensure_processed_data, input_has_labels, resolve_input_and_generated
 
 
@@ -66,17 +74,31 @@ def require_both_classes(labels: np.ndarray, *, context: str) -> None:
         )
 
 
-def load_data_with_features(csv_path: str, qsar_csv: str, source_csv: Path | None = None):
+def load_data_with_features(
+    csv_path: str,
+    qsar_csv: str,
+    descriptor_set: DescriptorSet,
+    source_csv: Path | None = None,
+):
     geo_df = pd.read_csv(csv_path)
     qsar_df = pd.read_csv(qsar_csv)
 
-    qsar_cols = [
-        "netCharge", "FC", "LW", "DP", "NK", "AE", "pcMK",
-        "_SolventAccessibilityD1025", "tau2_GRAR740104", "tau4_GRAR740104",
-        "QSO50_GRAR740104", "QSO29_GRAR740104",
-    ]
+    qsar_cols = list(descriptor_set.columns)
+    missing = [column for column in qsar_cols if column not in qsar_df.columns]
+    if missing:
+        raise ValueError(
+            f"{qsar_csv} is missing {len(missing)} column(s) from descriptor set "
+            f"{descriptor_set.name!r} ({descriptor_set.source}): {missing}. "
+            "Re-run with --force-process to recompute descriptors."
+        )
 
     merged_df = geo_df.merge(qsar_df[["peptide_id"] + qsar_cols], on="peptide_id", how="left")
+    blank = [column for column in qsar_cols if merged_df[column].isna().any()]
+    if blank:
+        raise ValueError(
+            f"Descriptor columns have missing values after merge: {blank}. "
+            "Re-run with --force-process to recompute descriptors."
+        )
 
     if source_csv is not None:
         source = pd.read_csv(source_csv)
@@ -222,6 +244,7 @@ def train_single_model(
     out_dir: Path,
     esm2_raw_dim: int,
     node_feature_groups: NodeFeatureGroups | None = None,
+    descriptor_set: DescriptorSet | None = None,
 ):
     feature_cols = create_feature_cols(feature_cfg["use_geo"], feature_cfg["use_qsar"], qsar_cols)
 
@@ -337,6 +360,9 @@ def train_single_model(
         feature_set=feature_name,
         metrics=best_metrics,
         timestamp=datetime.now().isoformat(),
+        qsar_descriptor_set=(
+            descriptor_set.to_manifest() if descriptor_set is not None else None
+        ),
     )
     print(f"Saved model directory: {model_dir}")
 
@@ -351,7 +377,18 @@ def main():
         help="Labeled dataset CSV (id,label,sequence), or an existing generated/ folder",
     )
     parser.add_argument("--config", type=str, default="configs/gnn_final_train.json", help="Path to config JSON")
-    parser.add_argument("--output_dir", type=str, default="results/gnn_models")
+    parser.add_argument("--output_dir", type=str, default="runs")
+    parser.add_argument(
+        "--qsar-descriptors",
+        dest="qsar_descriptor_set",
+        type=str,
+        default=None,
+        help=(
+            "QSAR descriptor set for the post-pooling block: a name under "
+            "descriptors/qsar_sets/ (e.g. qsar38_v2) or a path to a set JSON. "
+            "Overrides 'qsar_descriptor_set' from the config when set."
+        ),
+    )
     parser.add_argument("--val_size", type=float, default=0.2)
     parser.add_argument("--weight_decay", type=float, default=1e-4)
     parser.add_argument("--esm2_hidden_dim", type=int, default=64)
@@ -382,8 +419,15 @@ def main():
         config = json.load(f)
 
     for k, v in config.items():
-        if not hasattr(args, k):
+        if not hasattr(args, k) or getattr(args, k) is None:
             setattr(args, k, v)
+
+    try:
+        descriptor_set = load_descriptor_set(getattr(args, "qsar_descriptor_set", None))
+    except DescriptorSetError as exc:
+        print(f"Error: {exc}")
+        sys.exit(1)
+    print(format_descriptor_set(descriptor_set))
 
     if args.node_features is not None:
         try:
@@ -404,10 +448,12 @@ def main():
             require_labels=True,
             device=process_device,
             force=args.force_process,
+            descriptor_set=descriptor_set,
         )
         merged_df, qsar_cols = load_data_with_features(
             gen_dir / "geometric_features.csv",
-            gen_dir / "qsar12_descriptors.csv",
+            resolve_qsar_csv(gen_dir),
+            descriptor_set,
             source_csv=csv_path,
         )
     except (FileNotFoundError, ValueError, RuntimeError) as exc:
@@ -416,7 +462,7 @@ def main():
 
     args.csv_path = gen_dir / "geometric_features.csv"
     args.pdb_dir = gen_dir / "structures"
-    args.qsar_csv = gen_dir / "qsar12_descriptors.csv"
+    args.qsar_csv = resolve_qsar_csv(gen_dir)
     args.esm2_residue_dir = gen_dir / "esm2_per_residue"
 
     set_seed(args.seed)
@@ -424,6 +470,16 @@ def main():
 
     out_dir = Path(args.output_dir) / datetime.now().strftime("run_%Y%m%d_%H%M%S")
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    descriptor_log = write_descriptor_set_log(
+        out_dir / "qsar_descriptor_set.json",
+        descriptor_set,
+        training_input=str(csv_path) if csv_path is not None else str(gen_dir),
+        generated_dir=str(gen_dir),
+        descriptor_csv=str(args.qsar_csv),
+        n_sequences=int(len(merged_df)),
+    )
+    print(f"Descriptor set log: {descriptor_log}")
 
     esm2_raw_dim = 0
     if need_esm2:
@@ -456,6 +512,7 @@ def main():
                 out_dir=out_dir,
                 esm2_raw_dim=esm2_raw_dim,
                 node_feature_groups=node_feature_groups,
+                descriptor_set=descriptor_set,
             )
             print(
                 f"Finished {arch}/{preset_name}: "

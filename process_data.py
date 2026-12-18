@@ -21,7 +21,14 @@ from pipeline.esm2_processor import (
     resolve_esm2_residue_path,
     resolve_esmfold_pdb_path,
 )
-from pipeline.qsar import QSAR_COLUMNS, compute_qsar12
+from pipeline.descriptor_sets import (
+    DescriptorSet,
+    compute_descriptor_table,
+    format_descriptor_set,
+    load_descriptor_set,
+    write_descriptor_set_log,
+)
+from pipeline.qsar import QSAR_CSV_NAMES, resolve_qsar_csv
 from pipeline.features import extract_all_features, get_feature_names
 from pipeline.resume import (
     discover_generated_dirs,
@@ -35,11 +42,34 @@ def default_generated_dir(input_path: Path | str) -> Path:
     return Path(input_path).resolve().parent / "generated"
 
 
-def artifacts_ready(gen_dir: Path | str, *, need_esm2: bool = False) -> bool:
+DESCRIPTOR_SET_LOG = "qsar_descriptor_set.json"
+
+
+def descriptor_columns_present(
+    gen_dir: Path | str, descriptor_set: DescriptorSet | None
+) -> bool:
+    """True when the generated descriptor CSV already holds every wanted column."""
+    if descriptor_set is None:
+        return True
+    path = resolve_qsar_csv(gen_dir)
+    if not path.is_file():
+        return False
+    header = set(pd.read_csv(path, nrows=0).columns)
+    return set(descriptor_set.columns).issubset(header)
+
+
+def artifacts_ready(
+    gen_dir: Path | str,
+    *,
+    need_esm2: bool = False,
+    descriptor_set: DescriptorSet | None = None,
+) -> bool:
     gen_dir = Path(gen_dir)
     if not (gen_dir / "geometric_features.csv").is_file():
         return False
-    if not (gen_dir / "qsar12_descriptors.csv").is_file():
+    if not any((gen_dir / name).is_file() for name in QSAR_CSV_NAMES):
+        return False
+    if not descriptor_columns_present(gen_dir, descriptor_set):
         return False
     if not (gen_dir / "structures").is_dir():
         return False
@@ -72,21 +102,34 @@ def ensure_processed_data(
     require_labels: bool = False,
     device: str | None = None,
     force: bool = False,
+    descriptor_set: DescriptorSet | None = None,
 ) -> Path:
     """
     Ensure ``gen_dir`` has the artifacts needed for train/inference.
 
     If artifacts are missing (or ``force``), ``input_path`` must be a CSV and
-    processing is run automatically.
+    processing is run automatically. ``descriptor_set`` additionally requires
+    that the generated descriptor CSV already carries every column it names, so
+    switching descriptor sets triggers a recompute instead of a silent mismatch.
     """
     gen_dir = Path(gen_dir).resolve()
-    if artifacts_ready(gen_dir, need_esm2=need_esm2) and not force:
+    if (
+        artifacts_ready(gen_dir, need_esm2=need_esm2, descriptor_set=descriptor_set)
+        and not force
+    ):
         return gen_dir
 
     if input_path is None:
         missing = "complete generated artifacts"
         if need_esm2:
             missing += " including esm2_per_residue/"
+        if descriptor_set is not None and not descriptor_columns_present(
+            gen_dir, descriptor_set
+        ):
+            missing += (
+                f" and descriptor columns for set {descriptor_set.name!r} "
+                f"({resolve_qsar_csv(gen_dir).name})"
+            )
         raise FileNotFoundError(
             f"Missing {missing} under {gen_dir}. "
             "Pass a source CSV so processing can run automatically."
@@ -101,6 +144,7 @@ def ensure_processed_data(
         force=force,
         output_dir=gen_dir,
         require_labels=require_labels,
+        descriptor_set=descriptor_set,
     )
 
 
@@ -211,22 +255,27 @@ def build_qsar_features(
     expected: pd.DataFrame,
     generated_dirs: list[Path],
     force: bool,
+    descriptor_set: DescriptorSet,
 ) -> pd.DataFrame:
+    """Compute ``descriptor_set`` for ``expected``, reusing cached rows that carry
+    every column the set names."""
+    required = ["peptide_id", "sequence", *descriptor_set.columns]
     cached = pd.DataFrame()
     if not force:
-        cached = load_cached_table(
-            generated_dirs,
-            "qsar12_descriptors.csv",
-            ["peptide_id", "sequence", *QSAR_COLUMNS],
-        )
-        cached = matching_cached_rows(cached, expected)
+        for name in QSAR_CSV_NAMES:
+            cached = load_cached_table(generated_dirs, name, required)
+            cached = matching_cached_rows(cached, expected)
+            if not cached.empty:
+                break
     cached_ids = set(cached.get("peptide_id", pd.Series(dtype=str)).astype(str))
     missing = expected[~expected["id"].isin(cached_ids)]
-    computed = compute_qsar12(
-        missing["sequence"].tolist(), missing["id"].tolist()
+    computed = compute_descriptor_table(
+        missing["sequence"].tolist(), missing["id"].tolist(), descriptor_set
     )
     print(f"   Reused {len(cached)} cached QSAR rows")
-    return ordered_rows(expected, cached, computed)
+    table = ordered_rows(expected, cached, computed)
+    keep = ["peptide_id", "sequence", *descriptor_set.columns]
+    return table[[column for column in keep if column in table.columns]]
 
 
 def _geo_id_cols(has_labels: bool) -> list[str]:
@@ -322,8 +371,11 @@ def process_dataset(
     force: bool = False,
     output_dir: Path | str | None = None,
     require_labels: bool = False,
+    descriptor_set: DescriptorSet | None = None,
 ) -> Path:
     input_path = Path(input_path).resolve()
+    if descriptor_set is None:
+        descriptor_set = load_descriptor_set()
     if not input_path.exists():
         raise FileNotFoundError(f"Input file not found: {input_path}")
 
@@ -348,7 +400,7 @@ def process_dataset(
         device = "cuda" if torch.cuda.is_available() else "cpu"
 
     esm2_csv = out_dir / "esm2_embeddings.csv"
-    qsar_csv = out_dir / "qsar12_descriptors.csv"
+    qsar_csv = resolve_qsar_csv(out_dir, for_write=True)
     geo_csv = out_dir / "geometric_features.csv"
 
     all_sequences = list(zip(df["id"], df["sequence"].astype(str)))
@@ -415,10 +467,19 @@ def process_dataset(
             force,
         )
 
-    print("\n3. Computing QSAR-12 descriptors...")
-    qsar_df = build_qsar_features(ready_df, generated_dirs, force)
+    print(f"\n3. Computing QSAR descriptors ({len(descriptor_set)} columns)...")
+    print(format_descriptor_set(descriptor_set))
+    qsar_df = build_qsar_features(ready_df, generated_dirs, force, descriptor_set)
     qsar_df.to_csv(qsar_csv, index=False)
+    log_path = write_descriptor_set_log(
+        out_dir / DESCRIPTOR_SET_LOG,
+        descriptor_set,
+        computed_for=len(qsar_df),
+        descriptor_csv=qsar_csv.name,
+        input_csv=str(input_path),
+    )
     print(f"Saved QSAR descriptors to {qsar_csv}")
+    print(f"Saved descriptor set log to {log_path}")
 
     print("\n4. Extracting Geometric Features...")
     geo_df = build_or_reuse_geometric_features(

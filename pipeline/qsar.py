@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """
-Generate QSAR-12 descriptors using the same GRAR740104 path as the Lee-style SVM.
+QSAR descriptor generation for the post-message-passing tabular block.
 
-Sequence-order descriptors (tau2/tau4/QSO50/QSO29) are computed via GetSOCNp /
-GetQSOp with the AAIndex GRAR740104 matrix — they are not nulled or zero-filled
-on failure.
+Which descriptors get computed is no longer hard-coded here: it comes from a
+descriptor set file under ``descriptors/qsar_sets/`` (see
+:mod:`pipeline.descriptor_sets`). This module keeps the I/O helpers and the
+legacy QSAR-12 column list so older generated folders and checkpoints still load.
+
+Sequence-order descriptors (tau*/QSO*) are computed via ``GetSOCNp`` / ``GetQSOp``
+with the requested AAIndex matrix — they are never nulled or zero-filled on failure.
 """
 
 from __future__ import annotations
@@ -14,6 +18,21 @@ from typing import List, Tuple
 
 import pandas as pd
 
+from pipeline.descriptor_sets import (
+    CHARGE_DICT,
+    DescriptorSet,
+    DescriptorSetError,
+    compute_descriptor_table,
+    load_descriptor_set,
+)
+
+#: Artifact written by the data pipeline for any descriptor set.
+QSAR_CSV_NAME = "qsar_descriptors.csv"
+#: Pre-descriptor-set artifact name, still read when resuming older folders.
+LEGACY_QSAR_CSV_NAME = "qsar12_descriptors.csv"
+QSAR_CSV_NAMES = (QSAR_CSV_NAME, LEGACY_QSAR_CSV_NAME)
+
+#: The original twelve columns, kept for back-compat with existing artifacts.
 QSAR_COLUMNS = [
     "netCharge",
     "FC",
@@ -29,108 +48,39 @@ QSAR_COLUMNS = [
     "QSO29_GRAR740104",
 ]
 
-CHARGE_DICT = {
-    "A": 0, "C": 0, "D": -1, "E": -1, "F": 0, "G": 0, "H": 1, "I": 0,
-    "K": 1, "L": 0, "M": 0, "N": 0, "P": 0, "Q": 0, "R": 1, "S": 0,
-    "T": 0, "V": 0, "W": 0, "Y": 0,
-}
+__all__ = [
+    "CHARGE_DICT",
+    "LEGACY_QSAR_CSV_NAME",
+    "QSAR_COLUMNS",
+    "QSAR_CSV_NAME",
+    "QSAR_CSV_NAMES",
+    "DescriptorSet",
+    "DescriptorSetError",
+    "compute_descriptor_table",
+    "compute_qsar12",
+    "load_descriptor_set",
+    "load_input",
+    "resolve_qsar_csv",
+]
 
 
-def _aaindex_candidates() -> list[Path]:
-    here = Path(__file__).resolve()
-    return [
-        here.parents[1] / "descriptors" / "aaindex",
-        here.parents[2] / "descriptors" / "aaindex",
-    ]
-
-
-def load_grar740104_matrix():
-    try:
-        from propy import AAIndex
-    except Exception as error:
-        raise RuntimeError(
-            "Could not import ProPy. Install propy3 before computing QSAR-12."
-        ) from error
-
-    last_error: Exception | None = None
-    for aaindex_dir in _aaindex_candidates():
-        if not aaindex_dir.is_dir():
-            continue
-        try:
-            return AAIndex.GetAAIndex23("GRAR740104", path=str(aaindex_dir))
-        except Exception as error:
-            last_error = error
-    searched = ", ".join(str(path) for path in _aaindex_candidates())
-    raise RuntimeError(
-        f"Could not load GRAR740104 AAIndex; searched: {searched}"
-    ) from last_error
-
-
-def compute_sequence_order_descriptors(descriptor, sequence: str, grar740104_matrix) -> dict[str, float]:
-    try:
-        socn = descriptor.GetSOCNp(maxlag=30, distancematrix=grar740104_matrix)
-        qso = descriptor.GetQSOp(maxlag=30, weight=0.05, distancematrix=grar740104_matrix)
-    except Exception as error:
-        raise RuntimeError(
-            f"Could not compute GRAR740104 descriptors for sequence {sequence!r} "
-            f"(length {len(sequence)})."
-        ) from error
-
-    required = {"tau2": socn, "tau4": socn, "QSO50": qso, "QSO29": qso}
-    missing = [name for name, values in required.items() if name not in values]
-    if missing:
-        raise RuntimeError(
-            f"ProPy omitted required descriptors for sequence {sequence!r}: {', '.join(missing)}."
-        )
-
-    length = len(sequence)
-    return {
-        "tau2_GRAR740104": float(socn["tau2"] / (length - 2)) if length > 2 else 0.0,
-        "tau4_GRAR740104": float(socn["tau4"] / (length - 4)) if length > 4 else 0.0,
-        "QSO50_GRAR740104": float(qso["QSO50"]),
-        "QSO29_GRAR740104": float(qso["QSO29"]),
-    }
-
-
-def _compute_one(seq: str, pid: str, grar740104_matrix) -> dict:
-    from propy.PyPro import GetProDes
-    from propy import ProCheck
-
-    if ProCheck.ProteinCheck(seq) == 0:
-        raise ValueError(f"ProPy rejected sequence: {seq}")
-
-    descriptor = GetProDes(seq)
-    dpc = descriptor.GetDPComp()
-    ctd = descriptor.GetCTD()
-    sequence_order = compute_sequence_order_descriptors(descriptor, seq, grar740104_matrix)
-
-    n_m = seq.count("M")
-    n_k = seq.count("K")
-    row = {
-        "peptide_id": pid,
-        "sequence": seq,
-        "netCharge": float(sum(CHARGE_DICT.get(residue, 0) for residue in seq)),
-        "FC": round(dpc.get("FC", 0), 2),
-        "LW": round(dpc.get("LW", 0), 2),
-        "DP": round(dpc.get("DP", 0), 2),
-        "NK": round(dpc.get("NK", 0), 2),
-        "AE": round(dpc.get("AE", 0), 2),
-        "pcMK": 0.0 if n_m == 0 else n_m / (n_m + n_k),
-        "_SolventAccessibilityD1025": float(ctd.get("_SolventAccessibilityD1025", 0)),
-        **sequence_order,
-    }
-    return row
+def resolve_qsar_csv(gen_dir: Path | str, *, for_write: bool = False) -> Path:
+    """Descriptor CSV inside a generated/ folder, preferring the current name."""
+    gen_dir = Path(gen_dir)
+    if for_write:
+        return gen_dir / QSAR_CSV_NAME
+    for name in QSAR_CSV_NAMES:
+        candidate = gen_dir / name
+        if candidate.is_file():
+            return candidate
+    return gen_dir / QSAR_CSV_NAME
 
 
 def compute_qsar12(sequences: List[str], peptide_ids: List[str]) -> pd.DataFrame:
-    grar740104_matrix = load_grar740104_matrix()
-    results = []
-    n = len(sequences)
-    for i, (seq, pid) in enumerate(zip(sequences, peptide_ids)):
-        if (i + 1) % 100 == 0:
-            print(f"   Processed {i + 1}/{n}...")
-        results.append(_compute_one(seq, pid, grar740104_matrix))
-    return pd.DataFrame(results)
+    """Back-compat shim: compute the legacy twelve-descriptor block."""
+    return compute_descriptor_table(
+        sequences, peptide_ids, load_descriptor_set("qsar12_legacy")
+    )
 
 
 def load_input(path: Path) -> Tuple[List[str], List[str]]:
